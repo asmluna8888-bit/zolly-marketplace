@@ -22,3 +22,13 @@ jobs:
           pathlib.Path("/tmp/zolly-front.js").write_text(js)
           subprocess.run(["node","--check","/tmp/zolly-front.js"],check=True)
           PY
+
+      - name: Install browser
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: End-to-end mobile web test
+        run: |
+          uvicorn app:app --host 127.0.0.1 --port 8765 &
+          sleep 3
+          python tests/browser_e2e.py
