@@ -34,6 +34,16 @@ def fetch(sql,args=()):
 def execute(sql,args=()):
  with lock,sqlite3.connect(DB) as c:
   cur=c.execute(sql,args);c.commit();return cur.lastrowid
+# Public, fictional-only sandbox. No customer accounts or real payments.
+# Protect all production endpoints before accepting actual user information.
+def now():return datetime.now(timezone.utc).isoformat(timespec="seconds")
+def fetch(sql,args=()):
+ with lock,sqlite3.connect(DB) as c:
+  c.row_factory=sqlite3.Row
+  return [dict(r) for r in c.execute(sql,args)]
+def execute(sql,args=()):
+ with lock,sqlite3.connect(DB) as c:
+  cur=c.execute(sql,args);c.commit();return cur.lastrowid
 @app.middleware("http")
 async def gate(req:Request,nxt):
  password=os.getenv("ZOLLY_DEMO_PASSWORD","")
