@@ -34,29 +34,7 @@ def fetch(sql,args=()):
 def execute(sql,args=()):
  with lock,sqlite3.connect(DB) as c:
   cur=c.execute(sql,args);c.commit();return cur.lastrowid
-# Public, fictional-only sandbox. No customer accounts or real payments.
-# Protect all production endpoints before accepting actual user information.
-def now():return datetime.now(timezone.utc).isoformat(timespec="seconds")
-def fetch(sql,args=()):
- with lock,sqlite3.connect(DB) as c:
-  c.row_factory=sqlite3.Row
-  return [dict(r) for r in c.execute(sql,args)]
-def execute(sql,args=()):
- with lock,sqlite3.connect(DB) as c:
-  cur=c.execute(sql,args);c.commit();return cur.lastrowid
-@app.middleware("http")
-async def gate(req:Request,nxt):
- password=os.getenv("ZOLLY_DEMO_PASSWORD","")
- user=os.getenv("ZOLLY_DEMO_USER","zolly")
- if not password:return JSONResponse({"message":"Demo password not configured"},status_code=503)
- raw=req.headers.get("authorization","")
- try:
-  pair=base64.b64decode(raw.split(" ",1)[1],validate=True).decode() if raw.startswith("Basic ") else ""
-  u,p=pair.split(":",1)
- except Exception:u,p="",""
- if not (hmac.compare_digest(u,user) and hmac.compare_digest(p,password)):
-  return JSONResponse({"message":"Private demo — login required"},status_code=401,headers={"WWW-Authenticate":'Basic realm="Zolly Demo"',"Cache-Control":"no-store"})
- return await nxt(req)
+# Public fictional sandbox only. Never use for real customer information.
 def getjob(jid):
  rows=fetch("SELECT j.*,p.name as provider_name,p.trade FROM jobs j JOIN providers p ON j.provider=p.id WHERE j.id=?",(jid,))
  if not rows:raise HTTPException(404,"Job not found")
