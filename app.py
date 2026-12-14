@@ -22,7 +22,7 @@ def init():
  with sqlite3.connect(DB) as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY,name TEXT,trade TEXT,zips TEXT,visit REAL,available INTEGER DEFAULT 1);
   CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,provider INTEGER,customer TEXT,zip TEXT,issue TEXT,slot TEXT,status TEXT DEFAULT 'requested',labor REAL DEFAULT 0,materials REAL DEFAULT 0,repeat INTEGER DEFAULT 0,paid INTEGER DEFAULT 0,created TEXT);
-  CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER,who TEXT,body TEXT,created TEXT);""")
+  CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER,who TEXT,body TEXT,created TEXT); CREATE TABLE IF NOT EXISTS reviews(id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER UNIQUE,provider INTEGER,stars INTEGER,body TEXT,created TEXT);""")
   if c.execute("SELECT COUNT(*) FROM providers").fetchone()[0]==0:
    c.executemany("INSERT INTO providers(name,trade,zips,visit) VALUES(?,?,?,?)",SEEDS)
 init()
@@ -44,10 +44,16 @@ def data():
  ps=fetch("SELECT * FROM providers ORDER BY id")
  jobs=fetch("SELECT j.*,p.name AS provider_name,p.trade FROM jobs j JOIN providers p ON p.id=j.provider ORDER BY j.id DESC")
  msgs=fetch("SELECT * FROM messages ORDER BY id")
+ reviews=fetch("SELECT * FROM reviews ORDER BY id DESC")
  for j in jobs:
   j["messages"]=[m for m in msgs if m["job"]==j["id"]]
   j["total"]=round(j["labor"]+j["materials"],2)
   j["commission"]=round(j["labor"]*(0.08 if j["repeat"] else 0.10),2) if j["paid"] else 0
+ for p in ps:
+  own=[r["stars"] for r in reviews if r["provider"]==p["id"]]
+  p["rating"]=round(sum(own)/len(own),1) if own else None
+  p["review_count"]=len(own)
+ for j in jobs:j["review"]=next((r for r in reviews if r["job"]==j["id"]),None)
  return {"demo":True,"trades":TRADES,"providers":ps,"jobs":jobs,"no_real_payments":True,"note":"All provider profiles are fictional; no verified credentials, real payments, or live messaging."}
 class Booking(BaseModel):
  provider:int
@@ -93,7 +99,25 @@ def message(jid:int,b:Message):
 @app.post("/api/reset")
 def reset():
  with lock,sqlite3.connect(DB) as c:
-  c.executescript("DELETE FROM messages; DELETE FROM jobs; DELETE FROM sqlite_sequence WHERE name IN ('jobs','messages');")
+  c.executescript("DELETE FROM reviews; DELETE FROM messages; DELETE FROM jobs; UPDATE providers SET available=1; DELETE FROM sqlite_sequence WHERE name IN ('jobs','messages','reviews');")
+ return {"ok":True}
+
+class Availability(BaseModel):
+ available:bool
+@app.post("/api/providers/{pid}/availability")
+def availability(pid:int,b:Availability):
+ if not fetch("SELECT id FROM providers WHERE id=?",(pid,)):raise HTTPException(404,"Provider not found")
+ execute("UPDATE providers SET available=? WHERE id=?",(int(b.available),pid))
+ return {"ok":True,"available":b.available}
+class Review(BaseModel):
+ stars:int=Field(ge=1,le=5)
+ body:str=Field(min_length=8,max_length=600)
+@app.post("/api/jobs/{jid}/review")
+def review(jid:int,b:Review):
+ j=getjob(jid)
+ if j["status"]!="paid":raise HTTPException(409,"Review allowed after simulated payment only")
+ if fetch("SELECT id FROM reviews WHERE job=?",(jid,)):raise HTTPException(409,"This job already has a review")
+ execute("INSERT INTO reviews(job,provider,stars,body,created) VALUES(?,?,?,?,?)",(jid,j["provider"],b.stars,b.body,now()))
  return {"ok":True}
 @app.get("/api/health")
 def health():return {"ok":True,"demo":True}
