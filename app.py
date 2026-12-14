@@ -1,0 +1,143 @@
+import os, base64, hmac, json, sqlite3, threading
+from datetime import datetime, timezone
+from pathlib import Path
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse
+from pydantic import BaseModel, Field
+
+app=FastAPI(title="Zolly Marketplace — Private Demo")
+DB=Path("/tmp/zolly_demo.sqlite3")
+lock=threading.RLock()
+TRADES=["HVAC","Plumbing","Cleaning","Electrical","Handyman","Painting","Pool care","Landscaping"]
+SEEDS=[
+("Coastal Climate","HVAC","33139,33140,33141,33130,33131",89),
+("Biscayne Plumbing","Plumbing","33139,33140,33141,33130,33131",75),
+("Freshline Cleaning","Cleaning","33139,33140,33141,33130,33131",0),
+("Sparkline Electric","Electrical","33139,33140,33141,33130,33131",95),
+("Miami Handyman","Handyman","33139,33140,33141,33130,33131",49),
+("Coastal Painting","Painting","33139,33140,33141,33130,33131",0),
+("Bluewater Pools","Pool care","33139,33140,33141,33130,33131",0),
+("Greenway Lawn","Landscaping","33139,33140,33141,33130,33131",0)]
+def init():
+ with sqlite3.connect(DB) as c:
+  c.executescript("""CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY,name TEXT,trade TEXT,zips TEXT,visit REAL,available INTEGER DEFAULT 1);
+  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY AUTOINCREMENT,provider INTEGER,customer TEXT,zip TEXT,issue TEXT,slot TEXT,status TEXT DEFAULT 'requested',labor REAL DEFAULT 0,materials REAL DEFAULT 0,repeat INTEGER DEFAULT 0,paid INTEGER DEFAULT 0,created TEXT);
+  CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT,job INTEGER,who TEXT,body TEXT,created TEXT);""")
+  if c.execute("SELECT COUNT(*) FROM providers").fetchone()[0]==0:
+   c.executemany("INSERT INTO providers(name,trade,zips,visit) VALUES(?,?,?,?)",SEEDS)
+init()
+def now():return datetime.now(timezone.utc).isoformat(timespec="seconds")
+def fetch(sql,args=()):
+ with lock,sqlite3.connect(DB) as c:
+  c.row_factory=sqlite3.Row
+  return [dict(r) for r in c.execute(sql,args)]
+def execute(sql,args=()):
+ with lock,sqlite3.connect(DB) as c:
+  cur=c.execute(sql,args);c.commit();return cur.lastrowid
+@app.middleware("http")
+async def gate(req:Request,nxt):
+ password=os.getenv("ZOLLY_DEMO_PASSWORD","")
+ user=os.getenv("ZOLLY_DEMO_USER","zolly")
+ if not password:return JSONResponse({"message":"Demo password not configured"},status_code=503)
+ raw=req.headers.get("authorization","")
+ try:
+  pair=base64.b64decode(raw.split(" ",1)[1],validate=True).decode() if raw.startswith("Basic ") else ""
+  u,p=pair.split(":",1)
+ except Exception:u,p="",""
+ if not (hmac.compare_digest(u,user) and hmac.compare_digest(p,password)):
+  return JSONResponse({"message":"Private demo — login required"},status_code=401,headers={"WWW-Authenticate":'Basic realm="Zolly Demo"',"Cache-Control":"no-store"})
+ return await nxt(req)
+def getjob(jid):
+ rows=fetch("SELECT j.*,p.name as provider_name,p.trade FROM jobs j JOIN providers p ON j.provider=p.id WHERE j.id=?",(jid,))
+ if not rows:raise HTTPException(404,"Job not found")
+ return rows[0]
+@app.get("/api/data")
+def data():
+ ps=fetch("SELECT * FROM providers ORDER BY id")
+ jobs=fetch("SELECT j.*,p.name AS provider_name,p.trade FROM jobs j JOIN providers p ON p.id=j.provider ORDER BY j.id DESC")
+ msgs=fetch("SELECT * FROM messages ORDER BY id")
+ for j in jobs:
+  j["messages"]=[m for m in msgs if m["job"]==j["id"]]
+  j["total"]=round(j["labor"]+j["materials"],2)
+  j["commission"]=round(j["labor"]*(0.08 if j["repeat"] else 0.10),2) if j["paid"] else 0
+ return {"demo":True,"trades":TRADES,"providers":ps,"jobs":jobs,"no_real_payments":True,"note":"All provider profiles are fictional; no verified credentials, real payments, or live messaging."}
+class Booking(BaseModel):
+ provider:int
+ customer:str=Field(min_length=2,max_length=80)
+ zip:str=Field(pattern=r"^\d{5}$")
+ issue:str=Field(min_length=5,max_length=600)
+ slot:str=Field(min_length=4,max_length=80)
+@app.post("/api/book")
+def book(b:Booking):
+ p=fetch("SELECT * FROM providers WHERE id=?",(b.provider,))
+ if not p:raise HTTPException(404,"Provider not found")
+ if b.zip not in p[0]["zips"].split(","):raise HTTPException(400,"Outside provider's service area")
+ if not p[0]["available"]:raise HTTPException(400,"Provider unavailable")
+ busy=fetch("SELECT id FROM jobs WHERE provider=? AND slot=? AND status NOT IN ('declined','cancelled','completed','paid')",(b.provider,b.slot))
+ if busy:raise HTTPException(409,"This appointment slot already has a request")
+ jid=execute("INSERT INTO jobs(provider,customer,zip,issue,slot,created) VALUES(?,?,?,?,?,?)",(b.provider,b.customer,b.zip,b.issue,b.slot,now()))
+ return getjob(jid)
+class Change(BaseModel):
+ action:str
+ labor:float=Field(default=0,ge=0,le=100000)
+ materials:float=Field(default=0,ge=0,le=100000)
+ repeat:bool=False
+@app.post("/api/jobs/{jid}/action")
+def action(jid:int,b:Change):
+ j=getjob(jid)
+ edges={"requested":{"accept":"accepted","decline":"declined","cancel":"cancelled"},"accepted":{"quote":"quoted","cancel":"cancelled"},"quoted":{"approve":"approved","cancel":"cancelled"},"approved":{"start":"in_progress","cancel":"cancelled"},"in_progress":{"complete":"completed"},"completed":{"pay":"paid"}}
+ if b.action not in edges.get(j["status"],{}):raise HTTPException(409,"Action not allowed for current job status")
+ if b.action=="quote":
+  if b.labor+b.materials<=0:raise HTTPException(400,"Quote must have a value")
+  execute("UPDATE jobs SET status='quoted',labor=?,materials=?,repeat=? WHERE id=?",(round(b.labor,2),round(b.materials,2),int(b.repeat),jid))
+ else:
+  status=edges[j["status"]][b.action]
+  execute("UPDATE jobs SET status=?,paid=? WHERE id=?",(status,int(status=="paid"),jid))
+ return getjob(jid)
+class Message(BaseModel):
+ who:str=Field(pattern="^(Homeowner|Contractor)$")
+ body:str=Field(min_length=1,max_length=1000)
+@app.post("/api/jobs/{jid}/message")
+def message(jid:int,b:Message):
+ getjob(jid)
+ execute("INSERT INTO messages(job,who,body,created) VALUES(?,?,?,?)",(jid,b.who,b.body,now()))
+ return {"ok":True}
+@app.post("/api/reset")
+def reset():
+ with lock,sqlite3.connect(DB) as c:
+  c.executescript("DELETE FROM messages; DELETE FROM jobs; DELETE FROM sqlite_sequence WHERE name IN ('jobs','messages');")
+ return {"ok":True}
+@app.get("/api/health")
+def health():return {"ok":True,"demo":True}
+@app.get("/",response_class=HTMLResponse)
+def home():return HTML
+HTML=r"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#102e29"><title>Zolly — Find help. Get it done.</title>
+<style>
+:root{font-family:Inter,system-ui,-apple-system,Segoe UI,sans-serif;color:#132723;background:#f4f7f6}*{box-sizing:border-box}body{margin:0}button,input,select,textarea{font:inherit}button{cursor:pointer}header{background:#102e29;color:#fff;padding:17px max(20px,calc((100vw - 1120px)/2));display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.logo{font-size:27px;font-weight:850;letter-spacing:-1.5px}.logo span{color:#56e2b2}.tag{font-size:11px;background:#245449;border:1px solid #36775e;padding:5px 9px;border-radius:20px;color:#c5f5df}nav{display:flex;gap:7px}nav button{color:#cce5da;background:transparent;border:1px solid #37584e;border-radius:9px;padding:10px 14px}nav button.active{color:#102e29;background:#a4f4d0;font-weight:700}main{max-width:1120px;margin:auto;padding:26px 18px 75px}.hero{background:linear-gradient(115deg,#11372f,#1d6651);border-radius:18px;color:white;padding:34px;margin-bottom:20px}.hero h1{font-size:clamp(28px,5vw,45px);letter-spacing:-1px;line-height:1.12;margin:0 0 10px}.hero p{color:#dcf5e9;max-width:620px;margin:0}.eyebrow{font-size:12px;color:#65eac0;letter-spacing:.15em;text-transform:uppercase;font-weight:750;margin-bottom:12px}.section{margin:22px 0 12px;display:flex;align-items:center;justify-content:space-between;gap:12px}h2{font-size:21px;letter-spacing:-.5px;margin:0}h3{margin:0 0 7px}p{line-height:1.5}.muted{color:#667972;font-size:14px}.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.card{background:white;border:1px solid #dfe9e4;border-radius:15px;padding:19px;box-shadow:0 3px 14px #0d37290a}.card p{margin:5px 0 14px}.pill{font-size:11px;letter-spacing:.02em;background:#e5f7ef;color:#246a4d;border-radius:30px;padding:5px 9px;font-weight:700;display:inline-block}.warn{color:#996000;background:#fff3d5}.red{color:#9f2839;background:#ffeced}.primary{background:#12664d;color:white;border:0;border-radius:9px;padding:11px 15px;font-weight:700}.secondary{background:white;border:1px solid #d5e2db;color:#194b3e;border-radius:9px;padding:10px 13px}.primary:disabled,.secondary:disabled{opacity:.5;cursor:not-allowed}.formrow{display:flex;flex-wrap:wrap;gap:10px;align-items:end}.field{display:flex;flex-direction:column;gap:5px;flex:1;min-width:155px}.field label{color:#566e64;font-size:12px;font-weight:700}input,select,textarea{padding:11px;border-radius:9px;border:1px solid #c8dbd1;background:white;width:100%;color:#19352b}textarea{min-height:85px}.alert{background:#fff5df;border:1px solid #f1db9d;border-radius:10px;padding:12px 15px;font-size:13px;color:#745412;margin-bottom:18px}.two{display:grid;grid-template-columns:1fr 1fr;gap:18px}.stat{font-size:29px;font-weight:850;color:#174b3c;margin:5px 0}.line{border-top:1px solid #e4ebe6;margin:12px 0}.actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:13px}.mini{font-size:12px}.job{margin-bottom:13px}.modalbg{position:fixed;inset:0;background:#122b2399;display:grid;place-items:center;padding:20px;z-index:5}.modal{background:white;padding:25px;border-radius:17px;width:min(550px,100%);max-height:90vh;overflow:auto}.modal h2{margin-bottom:12px}.hide{display:none!important}.empty{text-align:center;padding:40px 16px;border:1px dashed #bed7c9;border-radius:13px;color:#657d70}.footer{font-size:12px;color:#667b6f;text-align:center;margin-top:40px}.success{background:#e7f7ee;color:#18734b;padding:11px;border-radius:10px;margin-bottom:12px}.error{background:#ffe9e9;color:#a52137;padding:11px;border-radius:10px;margin-bottom:12px}#notice{position:fixed;bottom:17px;right:17px;max-width:380px;background:#173d31;color:white;padding:14px 18px;border-radius:12px;box-shadow:0 10px 35px #1235;z-index:10}@media(max-width:760px){.grid{grid-template-columns:1fr}.two{grid-template-columns:1fr}main{padding:18px 14px 50px}header{padding:15px}nav{width:100%;display:grid;grid-template-columns:repeat(3,1fr)}nav button{font-size:12px;padding:9px 5px}.hero{padding:24px}.formrow>*{min-width:135px}}
+</style></head><body>
+<header><div><span class="logo">zolly<span>.</span></span> <span class="tag">PRIVATE DEMO</span></div><nav><button id="tab-home" onclick="tab='home';render()" class="active">Find services</button><button id="tab-pro" onclick="tab='pro';render()">For pros</button><button id="tab-admin" onclick="tab='admin';render()">Operations</button></nav></header>
+<main><div class="alert"><b>Testing only.</b> Fictional professionals. No real bookings, verified licenses, money transfers, or customer notifications. Avoid entering real personal information.</div><div id="view"></div><div class="footer">Zolly Marketplace · Interactive private test environment · 10% new-job / 8% repeat-job commission on labor</div></main><div id="modal" class="modalbg hide"></div><div id="notice" class="hide"></div>
+<script>
+let tab='home',trade='',zip='33139',state={providers:[],jobs:[]};const $=s=>document.querySelector(s);const money=n=>'$'+Number(n||0).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));const byId=id=>state.jobs.find(j=>j.id===id);const names={requested:'Requested',accepted:'Accepted',quoted:'Quote ready',approved:'Quote approved',in_progress:'In progress',completed:'Completed',paid:'Paid',declined:'Declined',cancelled:'Cancelled'};
+function flash(msg){$('#notice').textContent=msg;$('#notice').classList.remove('hide');setTimeout(()=>$('#notice').classList.add('hide'),3500)}
+async function api(url,method='GET',data){const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:data?JSON.stringify(data):undefined});const j=await r.json();if(!r.ok)throw Error(typeof j.detail==='string'?j.detail:j.message||'Request failed');return j}
+async function refresh(){state=await api('/api/data');render()}
+function filters(){return '<div class="card formrow"><div class="field"><label>What do you need?</label><select id="trade" onchange="trade=this.value;render()"><option value="">All services</option>'+state.trades.map(t=>'<option '+(trade===t?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div><div class="field"><label>ZIP code</label><input id="zip" value="'+esc(zip)+'" maxlength="5" inputmode="numeric" onchange="zip=this.value;render()"></div></div>'}
+function providerCard(p){const covers=p.zips.split(',').includes(zip);return '<div class="card"><span class="pill">'+esc(p.trade)+'</span><h3 style="margin-top:12px">'+esc(p.name)+'</h3><p class="muted">Miami service professional · Fictional demo profile</p><div class="line"></div><p class="mini">Diagnostic/visit fee: <b>'+(p.visit?money(p.visit):'Quoted by provider')+'</b></p><p class="mini">'+(covers?'✓ Serves ZIP '+esc(zip):'Outside current demo coverage')+'</p><button class="primary" '+(!covers?'disabled':'')+' onclick="booking('+p.id+')">Request service</button></div>'}
+function home(){const pros=state.providers.filter(p=>(!trade||p.trade===trade));return '<div class="hero"><div class="eyebrow">Home services, made simple</div><h1>Find the right pro.<br>Get it taken care of.</h1><p>Compare local services, request an appointment, review an estimate and manage your job in one place.</p></div>'+filters()+'<div class="section"><h2>Available services</h2><span class="muted">'+pros.filter(p=>p.zips.split(',').includes(zip)).length+' in your ZIP</span></div><div class="grid">'+pros.map(providerCard).join('')+'</div><div class="section"><h2>My service requests</h2></div>'+(state.jobs.length?state.jobs.map(j=>jobCard(j,'home')).join(''):'<div class="empty">When you request a service, it will appear here.</div>')}
+function jobCard(j,role){let btns='';const buttons=(a,label)=>'<button class="secondary" onclick="act('+j.id+',\''+a+'\')">'+label+'</button>';
+if(role==='home'){if(j.status==='quoted')btns+=buttons('approve','Approve quote');if(['requested','accepted','quoted','approved'].includes(j.status))btns+=buttons('cancel','Cancel');if(j.status==='completed')btns+=buttons('pay','Simulate payment');btns+='<button class="secondary" onclick="conversation('+j.id+',\'Homeowner\')">Messages</button>'}
+if(role==='pro'){if(j.status==='requested')btns+=buttons('accept','Accept')+buttons('decline','Decline');if(j.status==='accepted')btns+='<button class="primary" onclick="quote('+j.id+')">Prepare quote</button>';if(j.status==='approved')btns+=buttons('start','Start job');if(j.status==='in_progress')btns+=buttons('complete','Mark completed');btns+='<button class="secondary" onclick="conversation('+j.id+',\'Contractor\')">Messages</button>'}
+return '<div class="card job"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap"><div><b>#'+j.id+' · '+esc(j.provider_name)+'</b><p class="muted" style="margin:4px 0">Customer: '+esc(j.customer)+' · '+esc(j.zip)+' · '+esc(j.slot)+'</p></div><span class="pill '+(['declined','cancelled'].includes(j.status)?'red':'')+'">'+names[j.status]+'</span></div><p>'+esc(j.issue)+'</p>'+(j.labor+j.materials?'<p class="mini">Quote: <b>'+money(j.total)+'</b> · Labor '+money(j.labor)+' · Materials '+money(j.materials)+(j.paid?' · Zolly commission '+money(j.commission):'')+'</p>':'')+'<div class="actions">'+btns+'</div></div>'}
+function pro(){return '<div class="hero"><div class="eyebrow">Zolly for professionals</div><h1>More work. Less paperwork.</h1><p>Manage your service requests and estimates in one place. No subscription fee in the proposed business model.</p></div><div class="section"><h2>Incoming jobs & work queue</h2><span class="pill">Demo contractor view</span></div>'+(state.jobs.length?state.jobs.map(j=>jobCard(j,'pro')).join(''):'<div class="empty">No service requests yet. Create one from the homeowner view to test the full workflow.</div>')+'<div class="section"><h2>Provider roster</h2></div><div class="grid">'+state.providers.map(p=>'<div class="card"><span class="pill">'+esc(p.trade)+'</span><h3 style="margin-top:12px">'+esc(p.name)+'</h3><p class="muted">Demo availability: '+(p.available?'Accepting requests':'Unavailable')+'</p><p class="muted">Visit fee: '+money(p.visit)+'</p></div>').join('')+'</div>'}
+function admin(){const paid=state.jobs.filter(j=>j.paid);const revenue=paid.reduce((a,j)=>a+j.commission,0);return '<div class="hero"><div class="eyebrow">Marketplace control center</div><h1>Every job. One clear view.</h1><p>Monitor completed jobs, commission revenue and the end-to-end marketplace experience.</p></div><div class="grid"><div class="card"><span class="muted">Service requests</span><div class="stat">'+state.jobs.length+'</div></div><div class="card"><span class="muted">Paid jobs (simulated)</span><div class="stat">'+paid.length+'</div></div><div class="card"><span class="muted">Commission (simulated)</span><div class="stat">'+money(revenue)+'</div></div></div><div class="section"><h2>Transaction activity</h2><button class="secondary" onclick="reset()">Reset demo</button></div>'+(state.jobs.length?state.jobs.map(j=>jobCard(j,'admin')).join(''):'<div class="empty">No activity yet. Use Find services to run a test booking.</div>')+'<div class="alert" style="margin-top:20px">Commission rules: 10% of labor on a first job, 8% on repeat jobs. Real payment processing, identity checks, legal review and support workflows are not connected yet.</div>'}
+function render(){document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));$('#tab-'+tab).classList.add('active');$('#view').innerHTML=tab==='home'?home():tab==='pro'?pro():admin()}
+function show(html){$('#modal').innerHTML='<div class="modal">'+html+'</div>';$('#modal').classList.remove('hide')}
+function closeModal(){$('#modal').classList.add('hide')}
+function booking(id){const p=state.providers.find(x=>x.id===id);show('<h2>Request '+esc(p.trade)+' service</h2><p class="muted">With '+esc(p.name)+'. This is a fictional demonstration.</p><form id="bookForm"><div class="field"><label>Test customer name</label><input name="customer" value="Demo Customer" required></div><div class="field"><label>ZIP</label><input name="zip" value="'+esc(zip)+'" maxlength="5" required></div><div class="field"><label>Describe the service needed</label><textarea name="issue" required>Air conditioner is not cooling properly</textarea></div><div class="field"><label>Preferred appointment</label><input name="slot" type="datetime-local" required></div><div class="actions"><button class="primary">Submit request</button><button class="secondary" type="button" onclick="closeModal()">Cancel</button></div></form>');$('#bookForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/api/book','POST',{provider:id,customer:f.get('customer'),zip:f.get('zip'),issue:f.get('issue'),slot:f.get('slot')});closeModal();flash('Request created');await refresh()}catch(x){flash(x.message)}}}
+async function act(id,action){try{await api('/api/jobs/'+id+'/action','POST',{action});flash('Job updated');await refresh()}catch(e){flash(e.message)}}
+function quote(id){show('<h2>Prepare itemized estimate</h2><form id="quoteForm"><div class="field"><label>Labor ($)</label><input name="labor" type="number" min="0" step=".01" value="250" required></div><div class="field"><label>Materials ($)</label><input name="materials" type="number" min="0" step=".01" value="60" required></div><label class="mini"><input type="checkbox" name="repeat" style="width:auto"> Repeat customer (8% labor commission)</label><div class="actions"><button class="primary">Send estimate</button><button type="button" class="secondary" onclick="closeModal()">Cancel</button></div></form>');$('#quoteForm').onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target);try{await api('/api/jobs/'+id+'/action','POST',{action:'quote',labor:Number(f.get('labor')),materials:Number(f.get('materials')),repeat:f.has('repeat')});closeModal();flash('Estimate submitted');await refresh()}catch(x){flash(x.message)}}}
+function conversation(id,who){const j=byId(id);show('<h2>Job #'+id+' messages</h2><div style="max-height:250px;overflow:auto">'+(j.messages.length?j.messages.map(m=>'<div class="card" style="padding:10px;margin-bottom:8px"><b>'+esc(m.who)+'</b><p style="margin:4px 0">'+esc(m.body)+'</p></div>').join(''):'<p class="muted">No messages yet.</p>')+'</div><form id="messageForm"><textarea name="body" placeholder="Write a message..." required></textarea><div class="actions"><button class="primary">Send message</button><button type="button" class="secondary" onclick="closeModal()">Close</button></div></form>');$('#messageForm').onsubmit=async e=>{e.preventDefault();try{await api('/api/jobs/'+id+'/message','POST',{who,body:new FormData(e.target).get('body')});await refresh();conversation(id,who)}catch(x){flash(x.message)}}}
+async function reset(){if(!confirm('Reset all simulated jobs and messages?'))return;await api('/api/reset','POST');flash('Demo reset');await refresh()}
+refresh().catch(e=>{$('#view').innerHTML='<div class="error">Unable to load the demo: '+esc(e.message)+'</div>'});
+</script></body></html>"""
