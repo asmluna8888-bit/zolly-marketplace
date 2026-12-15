@@ -13,6 +13,12 @@ def test_marketplace_journey():
         data = client.get("/api/data")
         assert data.status_code == 200
         assert len(data.json()["providers"]) == 8
+        matches=client.get("/api/match",params={"trade":"HVAC","zip":"33139"})
+        assert matches.status_code == 200
+        assert matches.json()["matches"][0]["provider_id"]==1
+        assert matches.json()["distance_verified"] is False
+        assert client.get("/api/match",params={"trade":"HVAC","zip":"99999"}).json()["matches"] == []
+        assert client.get("/api/match",params={"trade":"Unknown","zip":"33139"}).status_code == 400
         payload = {"provider": 1, "customer": "Demo Tester", "zip": "33139", "issue": "Air conditioner not cooling", "slot": "2027-01-10T10:00"}
         r = client.post("/api/book", json=payload)
         assert r.status_code == 200, r.text
