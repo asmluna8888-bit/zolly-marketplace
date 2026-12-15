@@ -12,10 +12,11 @@ def test_marketplace_journey():
         client = TestClient(market.app)
         data = client.get("/api/data")
         assert data.status_code == 200
-        assert len(data.json()["providers"]) == 8
+        assert len(data.json()["providers"]) == 10
         matches=client.get("/api/match",params={"trade":"HVAC","zip":"33139"})
         assert matches.status_code == 200
         assert matches.json()["matches"][0]["provider_id"]==1
+        assert len(matches.json()["matches"])==3
         assert matches.json()["distance_verified"] is False
         assert client.get("/api/match",params={"trade":"HVAC","zip":"99999"}).json()["matches"] == []
         assert client.get("/api/match",params={"trade":"Unknown","zip":"33139"}).status_code == 400
