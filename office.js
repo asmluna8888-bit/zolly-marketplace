@@ -94,3 +94,11 @@ $('#intake').addEventListener('submit',async e=>{
 async function seed(){if(records.length&&!confirm('Replace all demo requests with three sample scenarios?'))return;try{await api('/api/demo/seed','POST');await refresh();toast('Three scenarios loaded');switchView('business')}catch(e){toast(e.message)}}
 async function resetAll(){if(!confirm('Delete all simulated requests and audit history?'))return;try{await api('/api/demo/reset','POST');await refresh();toast('Simulation reset')}catch(e){toast(e.message)}}
 refresh();
+
+async function advance(){
+ try{
+  const result=await api('/api/demo/advance','POST');
+  await refresh();
+  toast(result.changes.length?result.changes.length+' automatic action(s) simulated and logged':'No pending requests to follow up');
+ }catch(e){toast(e.message)}
+}
