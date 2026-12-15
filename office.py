@@ -169,3 +169,17 @@ def seed():
     ]
     for x in scenarios:create(NewRequest(**x))
     return {"ok":True,"count":len(scenarios)}
+
+@app.post("/api/demo/advance")
+def advance():
+    # Each press represents a hypothetical follow-up interval, not elapsed real time.
+    changes=[]
+    for r in query("SELECT * FROM requests ORDER BY id"):
+        if r["status"] in ("awaiting_business","offered","confirmed"):
+            if r["followups"]<2:
+                action(r["id"],Step(action="followup"))
+                changes.append({"id":r["id"],"action":"simulated_followup"})
+            else:
+                action(r["id"],Step(action="unresponsive"))
+                changes.append({"id":r["id"],"action":"human_escalation"})
+    return {"ok":True,"changes":changes,"simulated":True}
