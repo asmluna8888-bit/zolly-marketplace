@@ -12,7 +12,7 @@ def main():
         assert page.locator(".request").count()==3
         page.get_by_role("button",name="Offer appointment").first.click()
         page.locator("#step-form input").fill("Friday at 10 AM")
-        page.locator("#step-form button[type=submit]").click()
+        page.locator("#step-form button.solid").click()
         page.locator("#modal-backdrop").wait_for(state="hidden")
         page.get_by_role("button",name="Customer experience").click()
         page.get_by_role("button",name="Confirm appointment").first.click()
