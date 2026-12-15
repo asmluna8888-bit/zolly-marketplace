@@ -17,7 +17,9 @@ SEEDS=[
 ("Miami Handyman","Handyman","33139,33140,33141,33130,33131",49),
 ("Coastal Painting","Painting","33139,33140,33141,33130,33131",0),
 ("Bluewater Pools","Pool care","33139,33140,33141,33130,33131",0),
-("Greenway Lawn","Landscaping","33139,33140,33141,33130,33131",0)]
+("Greenway Lawn","Landscaping","33139,33140,33141,33130,33131",0),
+("Harbor Air Care","HVAC","33139,33140,33141,33130,33131",0),
+("Palm Cooling Co.","HVAC","33139,33140,33141,33130,33131",0)]
 def init():
  with sqlite3.connect(DB) as c:
   c.executescript("""CREATE TABLE IF NOT EXISTS providers(id INTEGER PRIMARY KEY,name TEXT,trade TEXT,zips TEXT,visit REAL,available INTEGER DEFAULT 1);
@@ -174,6 +176,19 @@ h2{font-size:23px}.field label{font-size:13px}.tagline{font-size:13px;font-weigh
 #notice{background:#103f31}.modal{max-width:580px}.modalbg{backdrop-filter:blur(4px)}
 .sr-only{position:absolute;left:-10000px}
 @media(max-width:760px){header{gap:12px}.hero{padding:27px 22px}.hero h1{font-size:35px}.hero-small h1{font-size:29px}.grid{grid-template-columns:1fr}.modal{padding:20px}.toolbar .field{max-width:none}.section h2{font-size:20px}.trust{gap:4px}}
+
+.match-results{margin-top:24px;padding-top:18px;border-top:1px solid #d9e8e0}
+.match-heading{display:flex;align-items:start;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:17px}.match-status{color:#236c50;background:#e9f8ef;padding:8px 12px;border-radius:100px;font-size:12px;font-weight:700}
+.match-primary{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:stretch}
+.match-choice{display:block;width:100%;text-align:left;background:#fff;border:1.5px solid #dae7df;border-radius:15px;padding:19px;color:inherit;box-shadow:none;transition:border-color .15s,background .15s}
+.match-choice.chosen{border-color:#16a875;background:#f4fcf8;box-shadow:0 0 0 2px #ccefe0}
+.match-choice:focus-visible{outline:3px solid #57ba95;outline-offset:2px}.match-card-head{display:flex;justify-content:space-between;align-items:start;gap:10px}
+.match-radio{flex-shrink:0;display:grid;place-items:center;width:25px;height:25px;border:2px solid #93b9a8;border-radius:50%;color:white;background:white;font-size:13px;font-weight:800}.chosen .match-radio{background:#149467;border-color:#149467}
+.match-signals{display:flex;gap:7px;flex-wrap:wrap;margin-top:15px}.match-signals span{background:#eaf6ef;color:#315b48;font-size:11px;padding:7px 9px;border-radius:6px}
+.match-why{padding:21px;background:#f2f8f5;border-radius:15px;border:1px solid #ddece3}.reason-list{display:grid;gap:9px;margin-top:15px}.reason-list span{font-size:13px;color:#2b5b48}
+.match-alternatives{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.match-disclosure{font-size:12px;line-height:1.65;color:#50685f;background:#fff8e8;border:1px solid #ecdfb9;border-radius:11px;padding:13px;margin-top:17px}
+.match-approval{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:17px 0 0}
+@media(max-width:720px){.match-primary,.match-alternatives{grid-template-columns:1fr}.match-choice{padding:16px}.match-approval .primary{width:100%}}
 </style></head><body>
 <header><div><span class="logo">zolly<span>.</span></span> <span class="tag">PRIVATE DEMO</span></div><nav><button id="tab-home" onclick="tab='home';render()" class="active">Find services</button><button id="tab-pro" onclick="tab='pro';render()">For pros</button><button id="tab-admin" onclick="tab='admin';render()">Operations</button></nav></header>
 <main><div class="alert"><b>Testing only.</b> Fictional professionals. No real bookings, verified licenses, money transfers, or customer notifications. Avoid entering real personal information.</div><div id="view"></div><div class="footer">Zolly Marketplace · Interactive private test environment · 10% new-job / 8% repeat-job commission on labor</div></main><div id="modal" class="modalbg hide"></div><div id="notice" class="hide"></div>
@@ -218,7 +233,7 @@ function reviewForm(id){show('<h2>Review your experience</h2><p class="muted">Re
 booking=function(id){let p=state.providers.find(x=>x.id===id);let step=1;let values={customer:'Demo Customer',zip:zip,issue:'',slot:''};function wizard(){show('<div class="steps"><span class="step '+(step===1?'on':'')+'">1 · Your request</span><span class="step '+(step===2?'on':'')+'">2 · Appointment</span><span class="step '+(step===3?'on':'')+'">3 · Review</span></div><h2>'+esc(p.name)+'</h2><p class="muted">Request a '+esc(p.trade)+' service · No real booking will be made.</p><form id="wizard">'+(step===1?'<div class="field"><label>Demo customer name</label><input name="customer" maxlength="80" required value="'+esc(values.customer)+'"></div><div class="field"><label>What needs to be done?</label><textarea name="issue" minlength="5" maxlength="600" placeholder="Describe the problem or work in a few sentences." required>'+esc(values.issue)+'</textarea></div>':step===2?'<div class="field"><label>ZIP code</label><input name="zip" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" required value="'+esc(values.zip)+'"></div><div class="field"><label>Preferred date and time</label><input name="slot" type="datetime-local" required value="'+esc(values.slot)+'"></div><p class="pricingnote">This is an appointment request, not a confirmed visit. The provider must accept it first.</p>':'<div class="selectcard"><div><div class="smallcaps">Contractor</div><b>'+esc(p.name)+'</b></div><b>'+esc(p.trade)+'</b></div><div class="selectcard"><div><div class="smallcaps">Requested date</div><b>'+esc(values.slot).replace('T',' at ')+'</b></div><b>'+esc(values.zip)+'</b></div><p>'+esc(values.issue)+'</p><p class="pricingnote">The contractor determines any visit charge and the job price based on your request. You will review an itemized estimate and approve it before work begins.</p>')+'<div class="actions">'+(step>1?'<button type="button" class="secondary" id="back">← Back</button>':'')+'<button class="primary">'+(step===3?'Submit test request':'Continue →')+'</button><button type="button" class="secondary" onclick="closeModal()">Close</button></div></form>');if(step>1)$('#back').onclick=()=>{step--;wizard()};$('#wizard').onsubmit=async e=>{e.preventDefault();let f=new FormData(e.target);for(let [k,v] of f)values[k]=v;if(step<3){step++;wizard();return}try{await api('/api/book','POST',{provider:id,...values});closeModal();flash('Your test request was submitted');tab='home';await refresh()}catch(x){flash(x.message)}}}wizard()}
 
 
-let suggestedTrade='HVAC',suggestedZip='33139',matchResults=null,urgentMatch=false;
+let suggestedTrade='HVAC',suggestedZip='33139',matchResults=null,urgentMatch=false,selectedMatchId=null;
 const originalHome=home;
 home=function(){
  const selector='<div class="field"><label>What kind of help?</label><select id="smart-trade" onchange="suggestedTrade=this.value">'+state.trades.map(t=>'<option '+(suggestedTrade===t?'selected':'')+'>'+esc(t)+'</option>').join('')+'</select></div>';
@@ -226,15 +241,24 @@ home=function(){
  return top+originalHome();
 };
 function matchPanel(){
- if(!matchResults.matches.length)return '<div class="empty" style="margin-top:14px"><b>No eligible demo providers found.</b><p>Try another supported ZIP or trade. Zolly will not invent availability.</p></div>';
- let arr=matchResults.matches;return '<div class="line"></div><div class="smallcaps">Suggested match · '+arr.length+' eligible</div><p class="muted mini">Service area checked by ZIP only. We cannot confirm driving distance or arrival time in this demo. All profiles are fictional and unverified.</p>'+arr.slice(0,3).map((p,i)=>'<div class="selectcard"><div style="flex:1"><div class="smallcaps">'+(i===0?'Suggested first':'Alternative '+i)+'</div><strong>'+esc(p.name)+'</strong><p class="muted mini" style="margin:5px 0">'+esc(p.reason)+'</p><span class="reviewline">'+(p.rating?'★ '+p.rating+' · '+p.review_count+' reviews':'New provider · not yet rated')+'</span></div><button class="primary" onclick="booking('+p.provider_id+')">Request this pro</button></div>').join('');
+ const arr=matchResults.matches;
+ if(!arr.length)return '<div class="empty" style="margin-top:18px"><h3>No eligible matches in this ZIP</h3><p>Try another location or trade. Zolly will not invent contractors or arrival times.</p></div>';
+ if(!arr.some(p=>p.provider_id===selectedMatchId))selectedMatchId=arr[0].provider_id;
+ const main=arr[0];
+ const why='<div class="match-why"><div class="smallcaps">Why Zolly suggested this match</div><div class="reason-list"><span>✓ Listed for '+esc(main.trade)+'</span><span>✓ Serves ZIP '+esc(suggestedZip)+'</span><span>✓ Currently accepting requests</span><span>✓ '+(main.review_count?esc(main.review_count)+' demo reviews considered':'New professional; no reviews yet')+'</span><span>✓ '+esc(main.active_jobs)+' open demo jobs</span></div><p class="muted mini" style="margin-bottom:0">Ranking also considers demo work history. It is not a certification or guarantee of quality.</p></div>';
+ const card=(p,i)=>{
+  let chosen=p.provider_id===selectedMatchId,featured=i===0;
+  return '<button type="button" class="match-choice '+(chosen?'chosen':'')+'" onclick="selectedMatchId='+p.provider_id+';render()" aria-pressed="'+chosen+'"><div class="match-card-head"><div><div class="smallcaps">'+(featured?'ZOLLY’S BEST OVERALL FIT':'ALTERNATIVE '+i)+'</div><h3 style="margin:7px 0 4px">'+esc(p.name)+'</h3><div class="muted mini">'+esc(p.trade)+' · Serves '+esc(suggestedZip)+'</div></div><span class="match-radio">'+(chosen?'✓':'')+'</span></div><div class="match-signals"><span>✓ Accepting requests</span><span>'+(p.review_count?'★ '+esc(p.rating)+' · '+p.review_count+' reviews':'☆ New · No ratings')+'</span><span>'+esc(p.active_jobs)+' open jobs</span></div><div class="muted mini" style="margin-top:9px;text-align:left">'+(featured?'Top-ranked for this request based on current demo signals.':'An eligible alternative you can choose instead.')+'</div></button>';
+ };
+ const selected=arr.find(x=>x.provider_id===selectedMatchId);
+ return '<section class="match-results" aria-label="Contractor recommendations"><div class="match-heading"><div><div class="smallcaps">MATCH RESULTS</div><h2 style="margin:5px 0">Your recommended professionals</h2><p class="muted" style="margin:6px 0">We shortlisted '+arr.length+' available demo professional'+(arr.length===1?'':'s')+' in '+esc(suggestedZip)+'. You decide who to contact.</p></div><span class="match-status">✓ Search complete</span></div><div class="match-primary">'+card(main,0)+why+'</div>'+(arr.length>1?'<div class="section"><h3>Other eligible options</h3><span class="muted mini">Tap a provider to select them</span></div><div class="match-alternatives">'+arr.slice(1,3).map((p,i)=>card(p,i+1)).join('')+'</div>':'')+'<div class="match-disclosure"><strong>What we checked:</strong> trade, declared ZIP coverage, request availability, demo review history, open workload. <strong>What we have not checked:</strong> actual driving time, real appointment openings, credentials, insurance or license status. No provider has paid for placement in this demo.</div><div class="match-approval"><div><b>Your choice: '+esc(selected.name)+'</b><p class="muted mini" style="margin:5px 0">Selecting a professional sends a request only after you review and submit the next form. No work or price is approved here.</p></div><button class="primary" onclick="booking('+selectedMatchId+')">Continue with this professional →</button></div></section>';
 }
 async function smartMatch(){
  suggestedTrade=document.querySelector('#smart-trade').value;
  suggestedZip=document.querySelector('#smart-zip').value;
  urgentMatch=document.querySelector('#smart-urgent').value==='urgent';
  if(!/^\d{5}$/.test(suggestedZip)){flash('Enter a valid 5-digit ZIP');return}
- try{matchResults=await api('/api/match?trade='+encodeURIComponent(suggestedTrade)+'&zip='+encodeURIComponent(suggestedZip)+'&urgent='+urgentMatch);zip=suggestedZip;trade=suggestedTrade;render();window.scrollTo({top:0,behavior:'smooth'})}
+ try{selectedMatchId=null;matchResults=await api('/api/match?trade='+encodeURIComponent(suggestedTrade)+'&zip='+encodeURIComponent(suggestedZip)+'&urgent='+urgentMatch);zip=suggestedZip;trade=suggestedTrade;render();window.scrollTo({top:0,behavior:'smooth'})}
  catch(e){flash(e.message)}
 }
 
