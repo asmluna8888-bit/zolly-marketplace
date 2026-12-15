@@ -61,6 +61,27 @@ class Booking(BaseModel):
  zip:str=Field(pattern=r"^\d{5}$")
  issue:str=Field(min_length=5,max_length=600)
  slot:str=Field(min_length=4,max_length=80)
+
+@app.get("/api/match")
+def match(trade:str,zip:str,urgent:bool=False):
+ if trade not in TRADES:raise HTTPException(400,"Select a supported service")
+ if len(zip)!=5 or not zip.isdigit():raise HTTPException(400,"Enter a 5-digit ZIP code")
+ providers=fetch("SELECT * FROM providers WHERE trade=? AND available=1 ORDER BY id",(trade,))
+ reviews=fetch("SELECT provider,stars FROM reviews")
+ jobs=fetch("SELECT provider,status FROM jobs")
+ matches=[]
+ for p in providers:
+  zones=p["zips"].split(",")
+  if zip not in zones:continue
+  reviews_for=[x["stars"] for x in reviews if x["provider"]==p["id"]]
+  completed=sum(x["status"]=="paid" for x in jobs if x["provider"]==p["id"])
+  active=sum(x["status"] in ("requested","accepted","quoted","approved","in_progress") for x in jobs if x["provider"]==p["id"])
+  rating=(sum(reviews_for)/len(reviews_for)) if reviews_for else None
+  quality=(sum(reviews_for)+4.2*5)/(len(reviews_for)+5)
+  score=round(quality*10 - active*2.5 + min(completed,10)*0.4 + (3 if not reviews_for else 0),2)
+  matches.append({"provider_id":p["id"],"name":p["name"],"trade":p["trade"],"review_count":len(reviews_for),"rating":round(rating,1) if rating else None,"active_jobs":active,"score":score,"reason":"Covers your ZIP, currently accepting requests"+(", and has customer reviews" if reviews_for else "; new provider opportunity"),"estimated_arrival":None,"verified":False})
+ matches.sort(key=lambda m:(-m["score"],m["provider_id"]))
+ return {"matches":matches[:5],"matched_on":["service category","service ZIP coverage","accepting requests","demo review history","open workload"],"distance_verified":False,"schedule_verified":False,"note":"Demo matching uses declared service ZIPs, not live travel times, actual calendars, or verified credentials. Contractor confirms any appointment."}
 @app.post("/api/book")
 def book(b:Booking):
  p=fetch("SELECT * FROM providers WHERE id=?",(b.provider,))
