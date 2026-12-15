@@ -9,8 +9,8 @@ def main():
         page.goto("http://127.0.0.1:8765",wait_until="networkidle")
         assert page.get_by_text("Great help for").count()>0
         page.get_by_role("button",name="Find my match →").click()
-        page.get_by_text("Suggested match",exact=False).first.wait_for(timeout=10000)
-        page.get_by_role("button",name="Request this pro").first.click()
+        page.get_by_role("heading",name="Your recommended professionals").wait_for(timeout=10000)
+        page.get_by_role("button",name="Continue with this professional →").click()
         page.locator('#wizard textarea[name="issue"]').fill("Air conditioner stops working after 20 minutes")
         page.get_by_role("button",name="Continue →").click()
         page.locator('#wizard input[name="slot"]').fill("2027-02-05T10:00")
